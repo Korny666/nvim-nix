@@ -63,7 +63,8 @@
     "root": {
       "inputs": {
         "nixpkgs": "nixpkgs",
-        "nixvim": "nixvim"
+        "nixvim": "nixvim",
+        "visualdocdir": "visualdocdir"
       }
     },
     "systems": {
@@ -80,6 +81,23 @@
         "owner": "nix-systems",
         "repo": "default",
         "type": "github"
+      }
+    },
+    "visualdocdir": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1796332585,
+        "narHash": "sha256-I0fPEOyFVtvD9K9iURJ8tX55fQL5mAFz8PWusKLzQpQ=",
+        "ref": "main",
+        "rev": "6f68adadeadc1a0386ed99f562f688e3bca5f0e8",
+        "revCount": 49,
+        "type": "git",
+        "url": "https://github.com/Korny666/VisualDocDir"
+      },
+      "original": {
+        "ref": "main",
+        "type": "git",
+        "url": "https://github.com/Korny666/VisualDocDir"
       }
     }
   },

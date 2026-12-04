@@ -181,10 +181,22 @@ in
 
       enable = true;
       settings = {
-        format_on_save = {
-          timeout_ms = 1000;
-          lsp_fallback = false; # wir wollen hier bewusst nicht auf LSP zurückfallen
-        };
+        # DocDir-Fragmente (VisualDocDir) nicht umformatieren: prettier würde
+        # text.md, meta.yaml usw. bei jedem Speichern anders schreiben.
+        format_on_save.__raw = ''
+          function(bufnr)
+            local name = vim.api.nvim_buf_get_name(bufnr)
+            local dir = name ~= "" and vim.fs.root(name, "name.txt")
+            if dir then
+              local f = io.open(dir .. "/name.txt")
+              local first = f and f:read("*l") or ""
+              if f then f:close() end
+              if first:match("^urn:uuid:") then return end
+            end
+            -- wir wollen hier bewusst nicht auf LSP zurückfallen
+            return { timeout_ms = 1000, lsp_fallback = false }
+          end
+        '';
         formatters_by_ft = {
           vue = [
             "prettierd"
