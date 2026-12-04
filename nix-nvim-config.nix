@@ -20,6 +20,8 @@ in
     maplocalleader = " ";
   };
   clipboard.register = "unnamed,unnamedplus";
+  # Zeigt im Diagnose-Fenster, welcher Server den Fehler meldet
+  diagnostic.settings.float.source = true;
   opts = {
     number = true;
     mouse = "a";
@@ -229,7 +231,21 @@ in
         tailwindcss.enable = true;
         ts_ls = {
           enable = true;
-
+          # TypeScript 6 und 7 parallel: "typescript" ist dann @typescript/typescript6
+          # ohne tsserver.js. Dann das TypeScript 6 des pnpm-Projekts nehmen.
+          extraOptions.before_init.__raw = ''
+            function(params, config)
+              local lib = (config.root_dir or vim.fn.getcwd())
+                .. "/node_modules/.pnpm/node_modules/@typescript/old/lib"
+              if vim.uv.fs_stat(lib .. "/tsserver.js") then
+                params.initializationOptions = vim.tbl_deep_extend(
+                  "force",
+                  params.initializationOptions or {},
+                  { tsserver = { path = lib } }
+                )
+              end
+            end
+          '';
         };
         eslint = {
           enable = true;
