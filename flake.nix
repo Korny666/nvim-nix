@@ -7,10 +7,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.11";
-    # VisualDocDir (privat): Git braucht Zugangsdaten für github.com,
-    # z. B. `gh auth setup-git` oder ein Credential Helper.
-    # Flake in tools/nix; davon wird nur der Quellbaum genutzt (vdd-lsp und
-    # Neovim-Plugin baut pkgs/visualdocdir.nix), nixpkgs ist unseres.
     visualdocdir = {
       url = "git+https://github.com/Korny666/VisualDocDir?ref=claude/vim_improvements&dir=tools/nix";
       inputs.nixpkgs.follows = "nixpkgs";
