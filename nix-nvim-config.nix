@@ -519,10 +519,12 @@ in
               module = "blink-emoji";
               name = "Emoji";
             };
-            # cmp-zsh über blink.compat
+            # cmp-zsh über blink.compat, nur in zsh-Dateien (von sich aus
+            # startet es bei jedem Tastendruck zsh, in jedem Dateityp)
             zsh = {
               module = "blink.compat.source";
               name = "zsh";
+              enabled.__raw = "function() return vim.bo.filetype == 'zsh' end";
             };
             # Wörter aus dem ganzen Projekt, erst ab 3 Zeichen und ganz unten
             ripgrep = {

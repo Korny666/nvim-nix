@@ -32,6 +32,8 @@ runCommand "visualdocdir-nvim-test"
     printf '# Alpha\n\nErster Absatz.\n\nZweiter Absatz.\n' > "$coll/Doc/10_A/text.md"
     printf '# Beta\n' > "$coll/Doc/20_B/text.md"
     printf '# Gamma\n\nSiehe [Beta](dd:urn:uuid:0d3a6c1e-2222-4a8e-9a0b-000000000002).\n' > "$coll/Doc/30_C/text.md"
+    mkdir -p "$coll/src"
+    printf '<script setup lang="ts">\nconst n = 1\n</script>\n' > "$coll/src/App.vue"
     (cd "$coll" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm init)
 
     VDD_COLL=$coll timeout 300 nvim --headless -c 'luafile ${./visualdocdir.lua}' "$coll/Doc/30_C/text.md"

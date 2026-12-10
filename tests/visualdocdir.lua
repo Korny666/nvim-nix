@@ -127,26 +127,30 @@ local function run()
   log('README after write:', vim.inspect(read(other)))
   assert(read(other):match('_kursiv_'), 'control file not formatted (prettier did not run)')
 
-  -- 5. `dd:` in einem Nix-Kommentar öffnet die Suche über die Fragmente.
-  local picked
-  local select = vim.ui.select
-  vim.ui.select = function(items, _, on_choice)
-    picked = items
-    on_choice(nil)
+  -- 5. `dd:` in einem Kommentar (Nix, Vue) öffnet die Suche über die Fragmente.
+  local function link_search(file, line, keys)
+    local picked
+    local select = vim.ui.select
+    vim.ui.select = function(items, _, on_choice)
+      picked = items
+      on_choice(nil)
+    end
+    vim.cmd('edit ' .. vim.fn.fnameescape(coll .. '/' .. file))
+    wait(function()
+      return client() ~= nil
+    end, 'client for ' .. file)
+    vim.api.nvim_win_set_cursor(0, { line, 0 })
+    vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('A' .. keys .. '<Esc>', true, false, true), 'x', false)
+    wait(function()
+      return picked ~= nil
+    end, 'dd: link search in ' .. file)
+    vim.ui.select = select
+    log('dd: in ' .. file .. ':', #picked, 'targets')
+    assert(#picked > 0, 'no link targets offered in ' .. file)
+    vim.cmd('silent edit!')
   end
-  vim.cmd('edit ' .. vim.fn.fnameescape(coll .. '/flake.nix'))
-  wait(function()
-    return client() ~= nil
-  end, 'client for flake.nix')
-  vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('A  # dd:<Esc>', true, false, true), 'x', false)
-  wait(function()
-    return picked ~= nil
-  end, 'dd: link search in nix comment')
-  vim.ui.select = select
-  log('dd: in nix:', #picked, 'targets')
-  assert(#picked > 0, 'no link targets offered in nix comment')
-  vim.cmd('silent edit!')
+  link_search('flake.nix', 1, '  # dd:')
+  link_search('src/App.vue', 2, '  // dd:')
 
   -- 6. Nichts ungespeichert.
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
