@@ -22,6 +22,12 @@ in
   clipboard.register = "unnamed,unnamedplus";
   # Zeigt im Diagnose-Fenster, welcher Server den Fehler meldet
   diagnostic.settings.float.source = true;
+  # Neovim 0.12 hat einen eigenen `:lsp`-Befehl; nvim-lspconfig legt :LspInfo
+  # dann nicht mehr an. Alias wie früher in lspconfig.
+  userCommands.LspInfo = {
+    command = "checkhealth vim.lsp";
+    desc = "Alias für :checkhealth vim.lsp";
+  };
   opts = {
     number = true;
     mouse = "a";
