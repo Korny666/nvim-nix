@@ -26,15 +26,7 @@
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
       vimconfig = import ./nix-nvim-config.nix;
-      pkgsFor = system: import nixpkgs {
-        inherit system;
-        # upstream repos have no license file, so nixpkgs marks them unfree
-        config.allowUnfreePredicate = pkg:
-          builtins.elem (nixpkgs.lib.getName pkg) [
-            "cmp-emoji"
-            "cmp-nvim-lsp-document-symbol"
-          ];
-      };
+      pkgsFor = system: import nixpkgs { inherit system; };
       vddFor = system: (pkgsFor system).callPackage ./pkgs/visualdocdir.nix { src = visualdocdir; };
     in
     {
@@ -57,6 +49,8 @@
             module = {
               imports = [
                 vimconfig
+                # nixd liest daraus nixvim-Optionen, wenn das Projekt kein nixvim hat
+                { _module.args.nvimFlakePath = "${self}"; }
                 (import ./visualdocdir.nix { inherit (vdd) vdd-lsp plugin; })
               ];
             };

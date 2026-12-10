@@ -1,18 +1,10 @@
-{ pkgs, lib, ... }:
+{ pkgs, lib, nvimFlakePath, ... }:
 let
-  get_bufnrs.__raw = ''
-    function()
-      local buf_size_limit = 1024 * 1024 -- 1MB size limit
-      local bufs = vim.api.nvim_list_bufs()
-      local valid_bufs = {}
-      for _, buf in ipairs(bufs) do
-        if vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_offset(buf, vim.api.nvim_buf_line_count(buf)) < buf_size_limit then
-          table.insert(valid_bufs, buf)
-        end
-      end
-      return valid_bufs
-    end
-  '';
+  prettierFirst = {
+    __unkeyed-1 = "prettierd";
+    __unkeyed-2 = "prettier";
+    stop_after_first = true;
+  };
 in
 {
   globals = {
@@ -28,6 +20,102 @@ in
     command = "checkhealth vim.lsp";
     desc = "Alias für :checkhealth vim.lsp";
   };
+  userCommands.LspLog = {
+    command.__raw = "function() vim.cmd.tabnew(vim.lsp.log.get_filename()) end";
+    desc = "Öffnet das LSP-Log";
+  };
+  # Hilfsfunktionen für LSP-Konfigurationen, die vom Projekt abhängen.
+  extraConfigLuaPre = ''
+    NvimNix = {}
+
+    -- tsgo/tsc des Projekts, falls es TypeScript 7+ ist (sonst nil)
+    local tsgo_cache = {}
+    function NvimNix.tsgo_bin(root)
+      if tsgo_cache[root] ~= nil then return tsgo_cache[root] or nil end
+      tsgo_cache[root] = false
+      for _, name in ipairs({ "tsc", "tsgo" }) do
+        local bin = vim.fs.joinpath(root, "node_modules/.bin", name)
+        if vim.fn.executable(bin) == 1 then
+          local out = vim.system({ bin, "--version" }, { text = true }):wait()
+          local v = vim.version.parse(out.stdout or "")
+          if out.code == 0 and v and v.major >= 7 then
+            tsgo_cache[root] = bin
+            break
+          end
+        end
+      end
+      return tsgo_cache[root] or nil
+    end
+
+    local ts_filetypes = { javascript = true, javascriptreact = true, typescript = true, typescriptreact = true }
+    local ts_root_markers = {
+      { "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock" },
+      { ".git" },
+    }
+    function NvimNix.ts_root(bufnr) return vim.fs.root(bufnr, ts_root_markers) end
+    -- .ts/.js-Puffer in einem Projekt mit TypeScript 7: Fehler kommen von tsgo
+    function NvimNix.ts7_buffer(bufnr)
+      if not ts_filetypes[vim.bo[bufnr].filetype] then return false end
+      local root = NvimNix.ts_root(bufnr)
+      return root ~= nil and NvimNix.tsgo_bin(root) ~= nil
+    end
+
+    -- nixd: nixpkgs und Optionen aus dem Flake des Projekts, sonst aus
+    -- /etc/nixos bzw. dem nixpkgs/nixvim dieser Konfiguration.
+    local function read(path)
+      local f = io.open(path)
+      if not f then return nil end
+      local s = f:read("*a")
+      f:close()
+      return s
+    end
+
+    local function flake_inputs(root)
+      local ok, lock = pcall(vim.json.decode, read(root .. "/flake.lock") or "")
+      if not ok or type(lock) ~= "table" or not lock.nodes then return {} end
+      local node = lock.nodes[lock.root or "root"] or {}
+      return node.inputs or {}
+    end
+
+    function NvimNix.nixd_settings(root)
+      local self_flake = "${nvimFlakePath}"
+      local flake = function(p) return string.format("(builtins.getFlake %q)", p) end
+      local inputs = root and flake_inputs(root) or {}
+
+      local nixpkgs = inputs.nixpkgs and (flake(root) .. ".inputs.nixpkgs") or "${pkgs.path}"
+      local settings = {
+        nixpkgs = { expr = string.format("import %s { }", nixpkgs) },
+        options = {},
+      }
+
+      local nixos
+      if root and (read(root .. "/flake.nix") or ""):find("nixosConfigurations", 1, true) then
+        nixos = root
+      elseif vim.uv.fs_stat("/etc/nixos/flake.nix") then
+        nixos = "/etc/nixos"
+      end
+      if nixos then
+        local host = vim.uv.os_gethostname()
+        local opts = string.format(
+          "(let c = %s.nixosConfigurations; h = if c ? %q then %q else builtins.head (builtins.attrNames c); in (builtins.getAttr h c).options)",
+          flake(nixos), host, host
+        )
+        settings.options.nixos = { expr = opts }
+        settings.options.home_manager = {
+          expr = string.format(
+            "(let o = %s; in if o ? home-manager then o.home-manager.users.type.getSubOptions [ ] else { })",
+            opts
+          ),
+        }
+      end
+
+      local nixvim = inputs.nixvim and flake(root) or flake(self_flake)
+      settings.options.nixvim = {
+        expr = nixvim .. ".inputs.nixvim.legacyPackages.''${builtins.currentSystem}.nixvimConfiguration.options",
+      }
+      return settings
+    end
+  '';
   opts = {
     number = true;
     mouse = "a";
@@ -39,7 +127,8 @@ in
   extraPackages = with pkgs; [
     prettierd
     prettier
-    eslint
+    nixfmt
+    util-linux # uuidgen für <Leader>id
     gcc
   ];
   extraConfigVim = ''
@@ -184,7 +273,6 @@ in
 
     ts-comments.enable = true;
     conform-nvim = {
-
       enable = true;
       settings = {
         # DocDir-Fragmente (VisualDocDir) nicht umformatieren: prettier würde
@@ -199,43 +287,22 @@ in
               if f then f:close() end
               if first:match("^urn:uuid:") then return end
             end
-            -- wir wollen hier bewusst nicht auf LSP zurückfallen
-            return { timeout_ms = 1000, lsp_fallback = false }
+            -- wir wollen hier bewusst nicht auf LSP zurückfallen; 3 s, damit
+            -- der Kaltstart von prettierd beim ersten Speichern reicht
+            return { timeout_ms = 3000, lsp_format = "never" }
           end
         '';
+        # prettierd, nur falls es fehlt prettier (nicht beide nacheinander)
         formatters_by_ft = {
-          vue = [
-            "prettierd"
-            "prettier"
-          ];
-          javascript = [
-            "prettierd"
-            "prettier"
-          ];
-          typescript = [
-            "prettierd"
-            "prettier"
-          ];
-          javascriptreact = [
-            "prettierd"
-            "prettier"
-          ];
-          typescriptreact = [
-            "prettierd"
-            "prettier"
-          ];
-          json = [
-            "prettierd"
-            "prettier"
-          ];
-          yaml = [
-            "prettierd"
-            "prettier"
-          ];
-          markdown = [
-            "prettierd"
-            "prettier"
-          ];
+          vue = prettierFirst;
+          javascript = prettierFirst;
+          typescript = prettierFirst;
+          javascriptreact = prettierFirst;
+          typescriptreact = prettierFirst;
+          json = prettierFirst;
+          yaml = prettierFirst;
+          markdown = prettierFirst;
+          nix = [ "nixfmt" ];
         };
       };
     };
@@ -247,23 +314,46 @@ in
       servers = {
         cssls.enable = true;
         tailwindcss.enable = true;
-        ts_ls = {
+        # TypeScript: vtsls (Completion, Refactorings, Code-Actions, Vue).
+        # Hat das Projekt TypeScript 7, kommen die Fehler von dessen tsgo (s. tsc),
+        # damit der Editor dasselbe meldet wie der Build.
+        vtsls = {
           enable = true;
-          # TypeScript 6 und 7 parallel: "typescript" ist dann @typescript/typescript6
-          # ohne tsserver.js. Dann das TypeScript 6 des pnpm-Projekts nehmen.
-          extraOptions.before_init.__raw = ''
-            function(params, config)
-              local lib = (config.root_dir or vim.fn.getcwd())
-                .. "/node_modules/.pnpm/node_modules/@typescript/old/lib"
-              if vim.uv.fs_stat(lib .. "/tsserver.js") then
-                params.initializationOptions = vim.tbl_deep_extend(
-                  "force",
-                  params.initializationOptions or {},
-                  { tsserver = { path = lib } }
-                )
-              end
+          settings.vtsls.autoUseWorkspaceTsdk = true;
+          extraOptions.handlers."textDocument/publishDiagnostics".__raw = ''
+            function(err, result, ctx)
+              local bufnr = result and vim.uri_to_bufnr(result.uri)
+              if bufnr and NvimNix.ts7_buffer(bufnr) then result.diagnostics = {} end
+              return vim.lsp.diagnostic.on_publish_diagnostics(err, result, ctx)
             end
           '';
+        };
+        # TypeScript 7 (tsgo) nur, wenn das Projekt es in node_modules hat;
+        # dann liefert es ausschließlich Diagnosen (Rest macht vtsls).
+        tsc = {
+          enable = true;
+          package = null;
+          extraOptions = {
+            root_dir.__raw = ''
+              function(bufnr, on_dir)
+                local root = NvimNix.ts_root(bufnr)
+                if root and NvimNix.tsgo_bin(root) then on_dir(root) end
+              end
+            '';
+            cmd.__raw = ''
+              function(dispatchers, config)
+                return vim.lsp.rpc.start({ NvimNix.tsgo_bin(config.root_dir), "--lsp", "--stdio" }, dispatchers)
+              end
+            '';
+            on_init.__raw = ''
+              function(client)
+                local keep = { textDocumentSync = true, diagnosticProvider = true, positionEncoding = true, workspace = true }
+                for k in pairs(client.server_capabilities) do
+                  if not keep[k] then client.server_capabilities[k] = nil end
+                end
+              end
+            '';
+          };
         };
         eslint = {
           enable = true;
@@ -281,7 +371,8 @@ in
         };
         vue_ls = {
           enable = true;
-          tslsIntegration = true;
+          tslsIntegration = false;
+          vtslsIntegration = true;
         };
         bashls.enable = true;
         postgres_lsp.enable = true;
@@ -292,19 +383,18 @@ in
         nixd = {
           enable = true;
           filetypes = [ "nix" ];
-          settings =
-            let
-              flake = ''(builtins.getFlake "/etc/nixos")""'';
-            in
-            {
-              nixpkgs = {
-                expr = "import ${flake}.inputs.nixpkgs { }";
-              };
-              formatting = {
-                command = [ "${lib.getExe pkgs.nixfmt}" ];
-              };
-            };
-
+          settings.formatting.command = [ "${lib.getExe pkgs.nixfmt}" ];
+          # nixpkgs und Optionen passend zum Projekt (s. NvimNix.nixd_settings)
+          extraOptions.before_init.__raw = ''
+            function(_, config)
+              config.settings = config.settings or {}
+              config.settings.nixd = vim.tbl_deep_extend(
+                "force",
+                config.settings.nixd or {},
+                NvimNix.nixd_settings(config.root_dir)
+              )
+            end
+          '';
         };
       };
     };
@@ -312,26 +402,21 @@ in
     lspsaga = {
       enable = true;
       settings = {
-        implement = {
-          enable = false;
-        };
+        implement.enable = false;
         outline = {
-          autoClose = true;
-          autoPreview = true;
-          closeAfterJump = true;
+          auto_close = true;
+          auto_preview = true;
+          close_after_jump = true;
           layout = "normal"; # normal or float
-          winPosition = "right"; # left or right
+          win_position = "right"; # left or right
           keys = {
-            jump = "<CR>";
-            quit = "<Esc>";
             toggle_or_jump = "<CR>";
+            quit = "<Esc>";
           };
         };
-        symbolInWinbar = {
-          enable = true; # Breadcrumbs
-        };
+        symbol_in_winbar.enable = true; # Breadcrumbs
         rename = {
-          autoSave = false;
+          auto_save = false;
           keys = {
             exec = "<CR>";
             quit = [
@@ -343,23 +428,21 @@ in
         };
         ui = {
           border = "rounded"; # One of none, single, double, rounded, solid, shadow
-          codeAction = "󰴺";
+          code_action = "󰴺";
         };
         hover = {
-          openCmd = "!floorp"; # Choose your browser
-          openLink = "gx";
+          open_cmd = "!xdg-open";
+          open_link = "gx";
         };
         diagnostic = {
-          borderFollow = true;
-          diagnosticOnlyCurrent = false;
-          showCodeAction = true;
-          extendRelatedInformation = true;
+          diagnostic_only_current = false;
+          extend_relatedInformation = true;
         };
-        codeAction = {
-          extendGitSigns = false;
-          showServerName = true;
-          onlyInCursor = true;
-          numShortcut = true;
+        code_action = {
+          extend_gitsigns = false;
+          show_server_name = true;
+          only_in_cursor = true;
+          num_shortcut = true;
           keys = {
             exec = "<CR>";
             quit = [
@@ -371,7 +454,7 @@ in
         lightbulb = {
           enable = false;
           sign = false;
-          virtualText = true;
+          virtual_text = true;
         };
         finder = {
           keys = {
@@ -381,158 +464,88 @@ in
             quit = "<Esc>";
           };
         };
-        scrollPreview = {
-          scrollDown = "<C-f>";
-          scrollUp = "<C-b>";
+        scroll_preview = {
+          scroll_down = "<C-f>";
+          scroll_up = "<C-b>";
         };
       };
     };
-    lsp-signature.enable = true;
-    lsp-status.enable = true;
-    lsp-format.enable = false;
-    lspkind.enable = true;
 
-    cmp-emoji = {
+    # Statuszeile: Modus, Git, Diagnosen, Datei, aktive LSP-Server, Position
+    lualine = {
       enable = true;
-    };
-
-    cmp = {
-      enable = true;
-      autoEnableSources = false;
       settings = {
-        window = {
-          documentation.maxHeight = "math.floor(40 * (40 / vim.o.lines))";
-          completion = {
-            colOffset = -3;
-            sidePadding = 0;
-          };
-        };
-        mapping = {
-          "<C-d>" = # Lua
-            "cmp.mapping.scroll_docs(-4)";
-          "<C-f>" = # Lua
-            "cmp.mapping.scroll_docs(4)";
-          "<C-Space>" = # Lua
-            "cmp.mapping.complete()";
-          "<C-e>" = # Lua
-            "cmp.mapping.close()";
-          "<Tab>" = # Lua
-            "cmp.mapping(cmp.mapping.select_next_item({behavior = cmp.SelectBehavior.Select}), {'i', 's'})";
-          "<S-Tab>" = # Lua
-            "cmp.mapping(cmp.mapping.select_prev_item({behavior = cmp.SelectBehavior.Select}), {'i', 's'})";
-          "<Down>" = "require('cmp').mapping.select_next_item()";
-          "<Up>" = "require('cmp').mapping.select_prev_item()";
-          "<CR>" = # Lua
-            "cmp.mapping.confirm({ select = false, behavior = cmp.ConfirmBehavior.Replace })";
-        };
-
-        preselect = # Lua
-          "cmp.PreselectMode.None";
-
-        snippet.expand = # Lua
-          "function(args) require('luasnip').lsp_expand(args.body) end";
-
-        sources = [
+        options.theme = "onedark";
+        sections.lualine_x = [
           {
-            name = "nvim_lsp_signature_help";
-            priority = 1000;
-            option = {
-              inherit get_bufnrs;
-            };
+            __unkeyed-1.__raw = ''
+              function()
+                local names = {}
+                for _, c in ipairs(vim.lsp.get_clients({ bufnr = 0 })) do
+                  table.insert(names, c.name)
+                end
+                return table.concat(names, " ")
+              end
+            '';
+            icon = "";
           }
-          {
-            name = "nvim_lsp";
-            priority = 1000;
-            option = {
-              inherit get_bufnrs;
-            };
-          }
-          {
-            name = "nvim_lsp_document_symbol";
-            priority = 1100;
-            option = {
-              inherit get_bufnrs;
-            };
-          }
-          {
-            name = "treesitter";
-            priority = 850;
-            option = {
-              inherit get_bufnrs;
-            };
-          }
-          {
-            name = "luasnip";
-            priority = 750;
-          }
-          {
-            name = "buffer";
-            priority = 500;
-            option = {
-              inherit get_bufnrs;
-            };
-          }
-          {
-            name = "rg";
-            priority = 300;
-          }
-          {
-            name = "path";
-            priority = 300;
-          }
-          {
-            name = "spell";
-            priority = 300;
-          }
-          {
-            name = "git";
-            priority = 250;
-          }
-          {
-            name = "zsh";
-            priority = 250;
-          }
-          {
-            name = "calc";
-            priority = 150;
-          }
-          {
-            name = "emoji";
-            priority = 100;
-          }
+          "encoding"
+          "fileformat"
+          "filetype"
         ];
       };
     };
-    friendly-snippets.enable = true;
 
-    cmp-nvim-lsp = {
+    # Completion
+    blink-cmp = {
       enable = true;
-    }; # lsp
-    cmp-buffer = {
-      enable = true;
+      settings = {
+        keymap.preset = "super-tab";
+        snippets.preset = "luasnip";
+        signature.enabled = true;
+        completion.documentation.auto_show = true;
+        sources = {
+          default = [
+            "lsp"
+            "path"
+            "snippets"
+            "buffer"
+            "emoji"
+            "zsh"
+            "ripgrep"
+          ];
+          providers = {
+            emoji = {
+              module = "blink-emoji";
+              name = "Emoji";
+            };
+            # cmp-zsh über blink.compat
+            zsh = {
+              module = "blink.compat.source";
+              name = "zsh";
+            };
+            # Wörter aus dem ganzen Projekt, erst ab 3 Zeichen und ganz unten
+            ripgrep = {
+              module = "blink-ripgrep";
+              name = "Ripgrep";
+              async = true;
+              score_offset = -10;
+              opts.prefix_min_len = 3;
+            };
+          };
+        };
+      };
     };
-    cmp-path = {
-      enable = true;
-    }; # file system paths
-    cmp-nvim-lsp-document-symbol = {
-      enable = true;
-    }; # docs
-    cmp-nvim-lsp-signature-help = {
-      enable = true;
-    }; # function signatures
-
-    cmp_luasnip = {
-      enable = true;
-    }; # snippets
+    blink-emoji.enable = true;
+    blink-ripgrep.enable = true;
+    blink-compat.enable = true;
+    cmp-zsh.enable = true;
 
     luasnip = {
       enable = true;
       settings.enable_autosnippets = true;
     };
-
-    cmp-zsh = {
-      enable = true;
-    };
+    friendly-snippets.enable = true;
 
     gitsigns = {
       enable = true;
@@ -546,36 +559,6 @@ in
   };
 
   keymaps = [
-    {
-      mode = [
-        "i"
-        "s"
-      ];
-      key = "<C-k>";
-      action.__raw = ''
-        function()
-         local ls = require "luasnip" 
-         if ls.expand_or_jumpable() then
-           ls.expand_or_jump()
-         end
-        end
-      '';
-    }
-    {
-      mode = [
-        "i"
-        "s"
-      ];
-      key = "<C-j>";
-      action.__raw = ''
-        function()
-         local ls = require "luasnip" 
-         if ls.jumpable(-1) then
-           ls.jump(-1)
-         end
-        end
-      '';
-    }
     {
       key = "<Space>";
       action = "<Nop>";
@@ -627,13 +610,8 @@ in
     }
     {
       key = "<Leader>id";
-      action = "<cmd>lua vim.api.nvim_put({io.popen('uuidgen'):read():sub(1, -2)}, 'c', true, true)<CR>";
+      action = "<cmd>lua vim.api.nvim_put({io.popen('uuidgen'):read()}, 'c', true, true)<CR>";
       options.desc = "Insert UUID";
-    }
-    {
-      key = "<Leader>ca";
-      action = "<cmd>lua vim.lsp.buf.code_action()<CR>";
-      options.desc = "Apply Code Action";
     }
     {
       key = "<Leader>e";
@@ -764,7 +742,7 @@ in
     }
     {
       mode = "n";
-      key = "[d";
+      key = "]d";
       action = "<cmd>Lspsaga diagnostic_jump_next<CR>";
       options = {
         desc = "Next Diagnostic";
@@ -773,7 +751,7 @@ in
     }
     {
       mode = "n";
-      key = "]d";
+      key = "[d";
       action = "<cmd>Lspsaga diagnostic_jump_prev<CR>";
       options = {
         desc = "Previous Diagnostic";
