@@ -8,7 +8,7 @@
     };
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.11";
     visualdocdir = {
-      url = "git+https://github.com/Korny666/VisualDocDir?ref=claude/vim_improvements&dir=tools/nix";
+      url = "git+https://github.com/Korny666/VisualDocDir?ref=claude/vscode-link-search&dir=tools/nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };

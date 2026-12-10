@@ -129,17 +129,17 @@
       },
       "locked": {
         "dir": "tools/nix",
-        "lastModified": 1796896279,
-        "narHash": "sha256-Ts9Cy2RLyZ2Pr9IZlJZcGJc/ySvhd3fbhPXb72RsGQI=",
-        "ref": "claude/vim_improvements",
-        "rev": "eacfcb8fd2bf4f815154891545de9717e1522ed7",
-        "revCount": 55,
+        "lastModified": 1796915583,
+        "narHash": "sha256-iSReWnp/8dtdelXv5HjdqMBsOBzH9SOrNs5ZEUXK2kw=",
+        "ref": "claude/vscode-link-search",
+        "rev": "940e9449dfaac6917af2e6998d968a8fd3b81af6",
+        "revCount": 56,
         "type": "git",
         "url": "https://github.com/Korny666/VisualDocDir"
       },
       "original": {
         "dir": "tools/nix",
-        "ref": "claude/vim_improvements",
+        "ref": "claude/vscode-link-search",
         "type": "git",
         "url": "https://github.com/Korny666/VisualDocDir"
       }

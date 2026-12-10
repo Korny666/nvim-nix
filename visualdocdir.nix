@@ -2,7 +2,7 @@
 # Nix-Store starten. Strukturbefehle :VddSection, :VddUp, :VddDelete … und
 # dieselben Operationen als Code-Aktionen (<Leader>ca).
 { vdd-lsp, plugin }:
-{ lib, pkgs, ... }:
+{ lib, ... }:
 {
   extraPlugins = [ plugin ];
 
@@ -17,9 +17,9 @@
 
   extraConfigLua = ''
     VddLinkSearch = {
-      -- dd:-Links in Kommentaren für alle Dateitypen, die vdd-lsp kennt
-      -- (vdd_core::code_links::DEFAULT_EXTENSIONS); der Standard des Plugins
-      -- lässt u. a. nix, sh, lua und tsx/jsx aus. Dazu Vue (// und <!-- -->).
+      -- Dateitypen mit dd:-Links in Kommentaren: Standard des Plugins
+      -- (= vdd_core::code_links::DEFAULT_EXTENSIONS, inkl. Vue); hier
+      -- ausgeschrieben, weil der blink-Filter oben sie braucht.
       code_filetypes = {},
     }
     local code_filetypes = {
@@ -32,34 +32,19 @@
     require('visualdocdir').setup({
       cmd = { '${lib.getExe vdd-lsp}' },
       code_filetypes = code_filetypes,
-      -- Endungen für den Server: seine Standardliste plus vue
-      init_options = {
-        codeExtensions = {
-          'rs', 'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'java', 'kt', 'c', 'h', 'cc', 'cpp', 'hpp',
-          'cs', 'go', 'nix', 'sh', 'bash', 'ps1', 'jq', 'xsl', 'xslt', 'lua', 'rb', 'swift', 'scala', 'sql',
-          'vue',
-        },
-      },
     })
 
     -- Suche nach dem Link-Ziel: Telescope mit Vorschau (Baum, Art, Pfad,
-    -- Ausschnitt aus dem Server und text.md des Fragments).
+    -- Ausschnitt aus dem Server und Inhalt des Fragments).
     do
-      local rg = '${lib.getExe pkgs.ripgrep}'
-      local dirs = {}
-
-      -- Ordner des Fragments mit dieser URN (name.txt), im Projekt des Servers
-      local function fragment_dir(urn)
-        if dirs[urn] ~= nil then return dirs[urn] or nil end
-        dirs[urn] = false
-        local client = vim.lsp.get_clients({ name = 'visualdocdir' })[1]
-        local root = client and client.config.root_dir
-        if root then
-          local out = vim.system({ rg, '--files-with-matches', '--fixed-strings', '--glob', 'name.txt', '--', urn, root }, { text = true }):wait()
-          local file = vim.split(out.stdout or "", '\n', { trimempty = true })[1]
-          if file then dirs[urn] = vim.fs.dirname(file) end
-        end
-        return dirs[urn] or nil
+      -- Inhaltsdatei des Ziels (data.file vom Server), nur Text
+      local function content(item)
+        local uri = type(item.data) == 'table' and item.data.file
+        if type(uri) ~= 'string' or not uri:match('^file:') then return nil end
+        local file = vim.uri_to_fname(uri)
+        local ext = file:match('%.(%w+)$') or ""
+        if not ({ md = true, csv = true, txt = true, dot = true, puml = true, plantuml = true })[ext:lower()] then return nil end
+        return vim.uv.fs_stat(file) and vim.fn.readfile(file, "", 200) or nil
       end
 
       local function preview_lines(item)
@@ -78,9 +63,7 @@
         while desc[1] == "" do table.remove(desc, 1) end
         vim.list_extend(lines, desc)
         -- Inhalt des Fragments
-        local urn = item.textEdit and item.textEdit.newText:match('^dd:(urn:[^?]+)')
-        local dir = urn and fragment_dir(urn)
-        local text = dir and vim.uv.fs_stat(dir .. '/text.md') and vim.fn.readfile(dir .. '/text.md', "", 200)
+        local text = content(item)
         if text and #text > 0 then
           -- Ausschnitt des Servers (> …) entfällt, der ganze Text folgt
           local kept = {}

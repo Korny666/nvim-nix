@@ -147,6 +147,11 @@ local function run()
     vim.ui.select = select
     log('dd: in ' .. file .. ':', #picked, 'targets')
     assert(#picked > 0, 'no link targets offered in ' .. file)
+    -- Inhaltsdatei für die Vorschau (data.file des Servers)
+    local with_file = vim.tbl_filter(function(i)
+      return type(i.data) == 'table' and type(i.data.file) == 'string' and i.data.file:match('^file:') ~= nil
+    end, picked)
+    assert(#with_file > 0, 'no data.file for the preview in ' .. file)
     vim.cmd('silent edit!')
   end
   link_search('flake.nix', 1, '  # dd:')
