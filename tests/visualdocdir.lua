@@ -127,7 +127,28 @@ local function run()
   log('README after write:', vim.inspect(read(other)))
   assert(read(other):match('_kursiv_'), 'control file not formatted (prettier did not run)')
 
-  -- 5. Nichts ungespeichert.
+  -- 5. `dd:` in einem Nix-Kommentar öffnet die Suche über die Fragmente.
+  local picked
+  local select = vim.ui.select
+  vim.ui.select = function(items, _, on_choice)
+    picked = items
+    on_choice(nil)
+  end
+  vim.cmd('edit ' .. vim.fn.fnameescape(coll .. '/flake.nix'))
+  wait(function()
+    return client() ~= nil
+  end, 'client for flake.nix')
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes('A  # dd:<Esc>', true, false, true), 'x', false)
+  wait(function()
+    return picked ~= nil
+  end, 'dd: link search in nix comment')
+  vim.ui.select = select
+  log('dd: in nix:', #picked, 'targets')
+  assert(#picked > 0, 'no link targets offered in nix comment')
+  vim.cmd('silent edit!')
+
+  -- 6. Nichts ungespeichert.
   for _, b in ipairs(vim.api.nvim_list_bufs()) do
     assert(not (vim.api.nvim_buf_is_loaded(b) and vim.bo[b].modified), 'unsaved buffer ' .. vim.api.nvim_buf_get_name(b))
   end
