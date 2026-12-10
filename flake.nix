@@ -9,9 +9,11 @@
     nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-26.11";
     # VisualDocDir (privat): Git braucht Zugangsdaten für github.com,
     # z. B. `gh auth setup-git` oder ein Credential Helper.
+    # Flake in tools/nix; davon wird nur der Quellbaum genutzt (vdd-lsp und
+    # Neovim-Plugin baut pkgs/visualdocdir.nix), nixpkgs ist unseres.
     visualdocdir = {
-      url = "git+https://github.com/Korny666/VisualDocDir?ref=main";
-      flake = false;
+      url = "git+https://github.com/Korny666/VisualDocDir?ref=claude/vim_improvements&dir=tools/nix";
+      inputs.nixpkgs.follows = "nixpkgs";
     };
   };
 
@@ -27,7 +29,10 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
       vimconfig = import ./nix-nvim-config.nix;
       pkgsFor = system: import nixpkgs { inherit system; };
-      vddFor = system: (pkgsFor system).callPackage ./pkgs/visualdocdir.nix { src = visualdocdir; };
+      # Repository-Wurzel (der Input selbst zeigt auf tools/nix)
+      vddFor = system: (pkgsFor system).callPackage ./pkgs/visualdocdir.nix {
+        src = visualdocdir.sourceInfo.outPath;
+      };
     in
     {
       nixosModules.default = { pkgs, lib, ... }:
