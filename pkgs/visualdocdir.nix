@@ -1,5 +1,5 @@
 # VisualDocDir für Neovim: Language Server (vdd-lsp) und Lua-Plugin, gebaut aus
-# dem Quellbaum von VisualDocDir (Flake-Input `visualdocdir`, flake = false).
+# dem Quellbaum von VisualDocDir (Wurzel des Flake-Inputs `visualdocdir`).
 # Zur Laufzeit braucht beides kein Netz.
 {
   lib,
